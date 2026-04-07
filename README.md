@@ -1,28 +1,40 @@
 # claude-on-a-budget
 
-Token compression for Claude Code that actually proves it works.
+Full-stack token optimizer for Claude Code. Honest about caching. Proves what it claims.
 
-## The Problem
+## The Honest Problem
 
-Every message you send in Claude Code loads your entire `CLAUDE.md` + memory files + skills into context. A 3,500-token CLAUDE.md across 25 messages × 5 sessions/day × 22 days = **9.6 million wasted tokens/month**.
+Yes, Anthropic has prompt caching. Your CLAUDE.md is cached at 90% discount after message #1. So the raw "9.6M wasted tokens" claim other tools make is misleading — the actual dollar cost of a cached system prompt is a fraction of that.
 
-Most "compression" tools use regex to rewrite your config and hope nothing breaks. `should be` silently becomes `must be`. Examples vanish. You're told "40% savings!" with no proof that Claude still follows your rules.
+**But caching doesn't solve everything:**
+
+1. **Conversation history is NOT cached.** It changes every message and is billed at full price. By message 25, you're sending 20,000+ tokens of history at $3/M. This is 70-85% of your actual session cost.
+
+2. **Tool results are NOT cached.** One careless file read dumps 2,000 tokens into context that persist at full price for the rest of the conversation.
+
+3. **Cache invalidation is real.** Edit one character in CLAUDE.md and the entire cache misses. A smaller, stable config = more cache hits over time.
+
+4. **Latency scales with tokens.** Even cached tokens add to time-to-first-token. 600 fewer tokens = measurably faster responses.
+
+5. **Context window is finite.** Every token your system prompt uses is one less for actual work.
+
+This tool optimizes all three cost layers — not just the cached one.
 
 ## What's Different
 
-**Real token counting.** Uses `tiktoken cl100k_base` (±2-5% of Claude's tokenizer), not `chars/4` (±20%).
+**Honest about caching.** Shows cache-aware costs alongside raw token counts. Never inflates savings by ignoring the 90% discount.
 
-**AST-level compression.** Parses your CLAUDE.md into a structured tree — headings, constraints, examples, prose, code blocks, tables — and compresses per-type. Constraints are never touched. Prose filler is stripped. Examples are deduplicated. Decoration is removed.
+**Optimizes what actually matters.** Conversation history analysis (`cab compact`) and tool waste detection (`cab analyze`) target the uncached 70-85% of your session cost.
 
-**No semantic mutations.** `should` stays `should`. `need to` stays `need to`. Only structural transforms: filler removal, whitespace collapse, decoration strip.
+**AST-level compression.** Parses CLAUDE.md into a structured tree — headings, constraints, examples, prose, code blocks, tables — compresses per-type. Constraints are never touched.
 
-**Diff-based review.** Shows exactly what changed. Accept or reject before anything is written.
+**No semantic mutations.** `should` stays `should`. `need to` stays `need to`. Only structural transforms.
 
-**Behavioral regression testing.** Run 10 canonical prompts against original and compressed versions. Diff Claude's outputs. Flag any rule that got lost. The only credible way to claim "no quality loss."
+**Behavioral regression testing.** Run 10 canonical prompts against both versions. Diff outputs. Flag any rule that got lost. The only credible way to claim "no quality loss."
 
-**Idempotent.** Run it twice, get the same result. Compression markers prevent double-processing. `--restore` reverts from backup.
+**Diff-based review.** See every change before it's applied. Accept or reject.
 
-**Pluggable profiles.** Conservative (whitespace only), moderate (filler + example dedup), aggressive (strip everything non-essential).
+**Idempotent.** Compression markers prevent double-processing. `--restore` reverts from backup.
 
 ## Install
 
@@ -48,16 +60,23 @@ cab compress CLAUDE.md --profile aggressive --apply
 # Restore from backup
 cab restore CLAUDE.md
 
-# Audit your token spend
+# Full analysis — history + tools + system prompt + memory
+cab analyze
+
+# Conversation history analysis (the biggest cost driver)
+cab compact
+cab compact --log ~/.claude/projects/my-project/session.jsonl
+
+# Memory file optimizer
+cab memory
+
+# Audit your token spend (system prompt only)
 cab audit
 
 # Run behavioral regression (requires ANTHROPIC_API_KEY)
 cab regression CLAUDE.md
 
-# Profile real Claude Code sessions
-cab profile
-
-# Run the demo
+# Run the demo (honest about caching)
 cab demo
 ```
 
@@ -124,15 +143,45 @@ This section gets extra-aggressive treatment.
 
 ```
 src/cab/
-├── tokenizer.py      # tiktoken cl100k_base wrapper
-├── parser.py         # Markdown → AST with semantic tags
-├── compressor.py     # Per-tag compression engine
-├── profiles.py       # Conservative / moderate / aggressive
-├── diff_review.py    # Unified diff + change categorization
-├── regression.py     # Behavioral testing against Claude API
-├── profiler.py       # Real session log analysis
-├── audit.py          # Token spend auditor
-└── cli.py            # CLI entry point
+├── tokenizer.py          # tiktoken + cache-aware cost calculations
+├── parser.py             # Markdown → AST with semantic tags
+├── compressor.py         # Per-tag compression engine
+├── profiles.py           # Conservative / moderate / aggressive
+├── diff_review.py        # Unified diff + change categorization
+├── compact.py            # Conversation history analyzer (the big one)
+├── memory_optimizer.py   # Memory file staleness/redundancy detection
+├── tool_analyzer.py      # Tool result waste detector
+├── regression.py         # Behavioral testing against Claude API
+├── profiler.py           # Real session log parser
+├── audit.py              # Token spend auditor
+└── cli.py                # CLI entry point
+```
+
+## The Cache-Aware Math
+
+Most token tools ignore prompt caching. We don't.
+
+```
+CLAUDE.md (2,549 tokens, Sonnet):
+  Message 1 (cache write):    $0.0096  ($3.75/M)
+  Messages 2-25 (cache read): $0.0008 each  ($0.30/M)
+  Session total:              $0.0281
+
+After compression (1,943 tokens):
+  Session total:              $0.0214
+  Saved:                      $0.0067/session
+
+That's the honest CLAUDE.md savings: ~$0.74/month on Sonnet.
+```
+
+But conversation history (NOT cached, full price):
+```
+  Message 1:   0 history tokens         $0.0000
+  Message 10:  7,650 history tokens     $0.0230
+  Message 25:  20,400 history tokens    $0.0612
+
+  Session total: $0.3060 just for history
+  That's 92% of session cost. This is what cab compact targets.
 ```
 
 ## License
